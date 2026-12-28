@@ -16,13 +16,8 @@ import BottomNav from './components/common/BottomNav.vue';
 import Home from './components/views/Home.vue';
 import Aulas from './components/views/Aulas.vue';
 import Pendencias from './components/views/Pendencias.vue';
-import Responsaveis from './components/views/Responsaveis.vue';
-import Professores from './components/views/Professores.vue';
-import Alunos from './components/views/Alunos.vue';
-import Nucleos from './components/views/Nucleos.vue';
+import Cadastros from './components/views/Cadastros.vue';
 import Financeiro from './components/views/Financeiro.vue';
-import Mensalidades from './components/views/Mensalidades.vue';
-import Turmas from './components/views/Turmas.vue';
 
 import ModalResponsavel from './components/modals/ModalResponsavel.vue';
 import ModalProfessor from './components/modals/ModalProfessor.vue';
@@ -33,7 +28,8 @@ import ModalFinanceiroAula from './components/modals/ModalFinanceiroAula.vue';
 import ModalDados from './components/modals/ModalDados.vue';
 import ModalCompartilhar from './components/modals/ModalCompartilhar.vue';
 import ModalWhatsResp from './components/modals/ModalWhatsResp.vue';
-import ModalTurma from './components/modals/ModalTurma.vue';
+import ModalReceber from './components/modals/ModalReceber.vue';
+import ModalRepasse from './components/modals/ModalRepasse.vue';
 
 const auth = useAuthStore();
 const sync = useSyncStore();
@@ -78,6 +74,9 @@ watch(() => auth.user, (user, prevUser) => {
     </template>
 
     <template v-else>
+      <div v-if="auth.localMode" class="alert alert-warning text-center py-2 mb-0 rounded-0" role="status">
+        Modo de desenvolvimento: os dados ficam salvos somente neste navegador.
+      </div>
       <Topbar />
       <Toast />
       <ConfirmDialog />
@@ -89,13 +88,8 @@ watch(() => auth.user, (user, prevUser) => {
       <Home v-if="ui.view === 'home'" />
       <Aulas v-else-if="ui.view === 'aulas'" />
       <Pendencias v-else-if="ui.view === 'pendencias'" />
-      <Responsaveis v-else-if="ui.view === 'responsaveis'" />
-      <Professores v-else-if="ui.view === 'professores'" />
-      <Alunos v-else-if="ui.view === 'alunos'" />
-      <Nucleos v-else-if="ui.view === 'nucleos'" />
+      <Cadastros v-else-if="ui.view === 'cadastros'" />
       <Financeiro v-else-if="ui.view === 'financeiro'" />
-      <Mensalidades v-else-if="ui.view === 'mensalidades'" />
-      <Turmas v-else-if="ui.view === 'turmas'" />
 
       <ModalResponsavel />
       <ModalProfessor />
@@ -106,7 +100,8 @@ watch(() => auth.user, (user, prevUser) => {
       <ModalDados />
       <ModalCompartilhar />
       <ModalWhatsResp />
-      <ModalTurma />
+      <ModalReceber />
+      <ModalRepasse />
 
       <BottomNav />
     </template>

@@ -1,20 +1,20 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { supabase } from '../lib/supabase';
+import { getSupabase } from '../lib/supabase';
 import { loadData } from '../lib/persistence';
-import { importBackupToSupabase } from '../lib/migration';
+import { importBackupToSupabase, migrateLegacyPaymentsToSupabase } from '../lib/migration';
+import { isLocalMode } from '../lib/runtime';
 import { useCatalogStore } from './catalog';
 import { useAulasStore } from './aulas';
-import { useMensalidadesStore } from './mensalidades';
+import { useFinanceStore } from './finance';
 import { useSettingsStore } from './settings';
+import { useAuthStore } from './auth';
 
 const LOCAL_MIGRATION_FLAG = 'xadrez-migrado-supabase';
 
 /**
- * Orquestra o carregamento de dados depois do login: verifica se o usuário
- * já tem alguma coisa no Supabase; se não tiver E existirem dados antigos
- * no localStorage deste navegador, migra automaticamente antes de carregar
- * os stores.
+ * Carrega os dados locais no modo dev ou, no modo Supabase, verifica se o
+ * usuário já tem dados remotos e migra dados antigos deste navegador quando necessário.
  */
 export const useSyncStore = defineStore('sync', () => {
   const status = ref<'idle' | 'checking' | 'migrating' | 'loading' | 'ready' | 'error'>('idle');
@@ -22,13 +22,13 @@ export const useSyncStore = defineStore('sync', () => {
   const migrationSummary = ref<string | null>(null);
 
   async function usuarioTemDadosNoSupabase(): Promise<boolean> {
-    const { count, error } = await supabase.from('nucleos').select('id', { count: 'exact', head: true });
+    const { count, error } = await getSupabase().from('nucleos').select('id', { count: 'exact', head: true });
     if (error) return false;
     if ((count ?? 0) > 0) return true;
     const checks = await Promise.all([
-      supabase.from('professores').select('id', { count: 'exact', head: true }),
-      supabase.from('alunos').select('id', { count: 'exact', head: true }),
-      supabase.from('aulas').select('id', { count: 'exact', head: true }),
+      getSupabase().from('professores').select('id', { count: 'exact', head: true }),
+      getSupabase().from('alunos').select('id', { count: 'exact', head: true }),
+      getSupabase().from('aulas').select('id', { count: 'exact', head: true }),
     ]);
     return checks.some(r => (r.count ?? 0) > 0);
   }
@@ -39,7 +39,15 @@ export const useSyncStore = defineStore('sync', () => {
     try {
       const catalog = useCatalogStore();
       const aulasStore = useAulasStore();
-      const mensalidadesStore = useMensalidadesStore();
+      const financeStore = useFinanceStore();
+
+      if (isLocalMode) {
+        status.value = 'loading';
+        await Promise.all([catalog.fetchAll(), aulasStore.fetchAll(), financeStore.fetchAll()]);
+        status.value = 'ready';
+        return;
+      }
+
       let acabouDeMigrar = false;
 
       const jaMigrado = localStorage.getItem(LOCAL_MIGRATION_FLAG) === '1';
@@ -55,7 +63,6 @@ export const useSyncStore = defineStore('sync', () => {
           // qualquer cache antigo (de antes da migração) pra não reaparecer.
           catalog.clearCatalogCache();
           aulasStore.clearAulasCache();
-          mensalidadesStore.clearMensalidadesCache();
         }
         localStorage.setItem(LOCAL_MIGRATION_FLAG, '1');
       }
@@ -63,10 +70,18 @@ export const useSyncStore = defineStore('sync', () => {
       status.value = 'loading';
       const settings = useSettingsStore();
       if (!settings.loaded) await settings.fetch();
+      const auth = useAuthStore();
+      const paymentsMigrationFlag = `xadrez-recebimentos-legado-${auth.user?.id ?? 'usuario'}`;
+      if (localStorage.getItem(paymentsMigrationFlag) !== '1') {
+        await migrateLegacyPaymentsToSupabase();
+        localStorage.setItem(paymentsMigrationFlag, '1');
+      }
       const cacheTtlMs = acabouDeMigrar ? 0 : settings.cacheTtlMinutos * 60_000;
-      await catalog.fetchAll(cacheTtlMs);
-      await aulasStore.fetchAll(cacheTtlMs);
-      await mensalidadesStore.fetchAll(cacheTtlMs);
+      await Promise.all([
+        catalog.fetchAll(cacheTtlMs),
+        aulasStore.fetchAll(cacheTtlMs),
+        financeStore.fetchAll(),
+      ]);
       status.value = 'ready';
     } catch (e: any) {
       status.value = 'error';
@@ -80,13 +95,12 @@ export const useSyncStore = defineStore('sync', () => {
     migrationSummary.value = null;
     const catalog = useCatalogStore();
     const aulasStore = useAulasStore();
-    const mensalidadesStore = useMensalidadesStore();
+    const financeStore = useFinanceStore();
     catalog.limparEstadoLocal();
     aulasStore.limparEstadoLocal();
-    mensalidadesStore.limparEstadoLocal();
+    financeStore.limparEstadoLocal();
     catalog.clearCatalogCache();
     aulasStore.clearAulasCache();
-    mensalidadesStore.clearMensalidadesCache();
   }
 
   return { status, errorMsg, migrationSummary, bootstrap, reset };

@@ -40,6 +40,7 @@ async function salvar(): Promise<void> {
             <option value="professor">Professor (Peso 1.5)</option>
             <option value="auxiliar">Auxiliar (Peso 1)</option>
             <option value="trainee">Trainee (Peso 0.5)</option>
+            <option value="observador">Observador (Peso 0)</option>
           </select>
         </div>
         <div class="mb-3">

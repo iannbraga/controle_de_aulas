@@ -12,45 +12,12 @@ create table if not exists public.nucleos (
   nome text not null,
   endereco text default '',
   observacoes text default '',
-  forma_cobranca text not null default 'porAula',
   ativo boolean not null default true,
   created_at timestamptz not null default now()
 );
-
--- coluna nova pra quem já tinha rodado o schema antes de existir mensalidade
--- ('porAula' = cobra ao final do mês pelas aulas frequentadas, modelo
--- original; 'mensalidade' = aluno paga um valor fixo adiantado por mês,
--- ex: núcleo Maple Bear)
-alter table public.nucleos add column if not exists forma_cobranca text not null default 'porAula';
-do $$ begin
-  alter table public.nucleos add constraint nucleos_forma_cobranca_check check (forma_cobranca in ('porAula', 'mensalidade'));
-exception when duplicate_object then null;
-end $$;
 
 -- coluna nova pra quem já tinha rodado o schema antes de existir desativação de núcleo
 alter table public.nucleos add column if not exists ativo boolean not null default true;
-
--- grade de horários oferecidos pelo núcleo (só relevante p/ mensalidade),
--- ex: ["08:00-09:00", "09:00-10:00", ...] — cada Turma usa um desses horários
-alter table public.nucleos add column if not exists horarios jsonb not null default '[]'::jsonb;
-
--- ── TURMAS ──
--- Horário fixo semanal de um núcleo de mensalidade (dia da semana + horário).
--- Cada aluno de mensalidade se matricula numa turma; ao registrar uma aula,
--- a turma escolhida filtra quais alunos aparecem pra marcar presença.
-create table if not exists public.turmas (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  nucleo_id uuid not null references public.nucleos(id) on delete cascade,
-  dia_semana text not null,
-  horario text not null,
-  ativo boolean not null default true,
-  created_at timestamptz not null default now()
-);
-do $$ begin
-  alter table public.turmas add constraint turmas_dia_semana_check check (dia_semana in ('domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'));
-exception when duplicate_object then null;
-end $$;
 
 -- ── PROFESSORES ──
 create table if not exists public.professores (
@@ -71,6 +38,7 @@ create table if not exists public.responsaveis (
   telefone text default '',
   email text default '',
   observacoes text default '',
+  parentesco text not null default 'responsavel',
   ativo boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -84,14 +52,9 @@ alter table public.responsaveis add column if not exists email_pai text default 
 alter table public.responsaveis add column if not exists nome_mae text default '';
 alter table public.responsaveis add column if not exists telefone_mae text default '';
 alter table public.responsaveis add column if not exists email_mae text default '';
+alter table public.responsaveis add column if not exists parentesco text not null default 'responsavel';
 
--- migra o contato antigo (que não se sabia se era pai ou mãe) para "pai",
--- só na primeira vez (enquanto nome_pai ainda estiver vazio)
-update public.responsaveis
-  set nome_pai = nome, telefone_pai = coalesce(telefone, ''), email_pai = coalesce(email, '')
-  where coalesce(nome_pai, '') = '' and coalesce(nome, '') <> '';
-
--- "nome" deixa de ser obrigatório: o app agora só grava nome_pai/nome_mae
+-- As colunas antigas continuam disponíveis para ler cadastros existentes.
 alter table public.responsaveis alter column nome drop not null;
 alter table public.responsaveis alter column nome set default '';
 
@@ -102,47 +65,10 @@ create table if not exists public.alunos (
   nome text not null,
   telefone text default '',
   responsavel_id uuid references public.responsaveis(id) on delete set null,
-  nucleo_id uuid references public.nucleos(id) on delete set null,
   valor_padrao numeric not null default 15,
-  valor_mensalidade numeric not null default 0,
   observacoes text default '',
   ativo boolean not null default true,
   created_at timestamptz not null default now()
-);
-
--- colunas novas pra quem já tinha rodado o schema antes de existir mensalidade.
--- nucleo_id = núcleo "de matrícula" do aluno, usado só para saber onde gerar
--- a cobrança de mensalidade (não limita em quais núcleos ele pode ter aulas).
-alter table public.alunos add column if not exists nucleo_id uuid references public.nucleos(id) on delete set null;
-alter table public.alunos add column if not exists valor_mensalidade numeric not null default 0;
-
--- dia da semana da aula fixa do aluno — coluna antiga, substituída por
--- turma_id (turma = dia + horário); fica como legado, não é mais usada.
-alter table public.alunos add column if not exists dia_semana text;
-
--- turma (dia + horário fixo semanal) em que o aluno está matriculado —
--- só relevante em núcleos de mensalidade
-alter table public.alunos add column if not exists turma_id uuid references public.turmas(id) on delete set null;
-
--- ── MENSALIDADES ──
--- Cobrança mensal adiantada, usada pelos núcleos com forma_cobranca =
--- 'mensalidade'. Independe de presença/aula: é gerada no início do mês pro
--- aluno matriculado naquele núcleo e marcada como paga quando o responsável
--- quitar. O valor consolidado do mês entra no rateio dos professores
--- (ver lib/reports.ts), dividido igualmente entre as aulas do mês.
-create table if not exists public.mensalidades (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  aluno_id uuid not null references public.alunos(id) on delete cascade,
-  nucleo_id uuid not null references public.nucleos(id) on delete cascade,
-  ano integer not null,
-  mes integer not null, -- 0-indexado (0 = janeiro), igual ao Date do JS
-  valor numeric not null default 0,
-  pago boolean not null default false,
-  data_pagamento date,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint mensalidades_unica unique (aluno_id, nucleo_id, ano, mes)
 );
 
 -- ── AULAS ──
@@ -154,15 +80,40 @@ create table if not exists public.aulas (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   data date not null,
   nucleo_id uuid references public.nucleos(id) on delete set null,
+  nucleo_nome text not null default '',
   professores jsonb not null default '[]'::jsonb,
   alunos jsonb not null default '[]'::jsonb,
   observacoes text default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.aulas add column if not exists nucleo_nome text not null default '';
 
--- turma escolhida ao registrar a aula (só relevante p/ núcleos de mensalidade)
-alter table public.aulas add column if not exists turma_id uuid references public.turmas(id) on delete set null;
+-- Recebimentos guardam os valores alocados às aulas para permitir pagamentos
+-- parciais e estornos sem alterar o histórico das aulas.
+create table if not exists public.recebimentos (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  aluno_id uuid not null,
+  aluno_nome text not null default '',
+  data date not null,
+  forma text not null check (forma in ('pix', 'dinheiro', 'outro')),
+  valor numeric(12, 2) not null check (valor > 0),
+  alocacoes jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+-- Repasses são vinculados ao mês de referência, independente da data paga.
+create table if not exists public.repasses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  professor_id uuid not null,
+  professor_nome text not null default '',
+  data date not null,
+  mes_referencia text not null,
+  valor numeric(12, 2) not null check (valor > 0),
+  created_at timestamptz not null default now()
+);
 
 -- ── CONFIGURAÇÕES DO APP ──
 -- Linha única (id fixo) com opções globais, lida ANTES do login (a tela de
@@ -172,12 +123,16 @@ create table if not exists public.app_settings (
   id boolean primary key default true, -- sempre 'true', garante 1 única linha
   permitir_cadastro boolean not null default true,
   cache_ttl_minutos integer not null default 30,
+  chave_pix text not null default '',
+  nome_recebedor text not null default '',
   updated_at timestamptz not null default now(),
   constraint app_settings_singleton check (id = true)
 );
 
 -- coluna nova pra quem já tinha rodado o schema antes de existir cache
 alter table public.app_settings add column if not exists cache_ttl_minutos integer not null default 30;
+alter table public.app_settings add column if not exists chave_pix text not null default '';
+alter table public.app_settings add column if not exists nome_recebedor text not null default '';
 
 insert into public.app_settings (id, permitir_cadastro, cache_ttl_minutos)
 values (true, true, 30)
@@ -189,10 +144,10 @@ create index if not exists idx_alunos_user on public.alunos (user_id);
 create index if not exists idx_professores_user on public.professores (user_id);
 create index if not exists idx_nucleos_user on public.nucleos (user_id);
 create index if not exists idx_responsaveis_user on public.responsaveis (user_id);
-create index if not exists idx_mensalidades_nucleo_mes on public.mensalidades (nucleo_id, ano, mes);
-create index if not exists idx_mensalidades_aluno on public.mensalidades (aluno_id);
-create index if not exists idx_turmas_user on public.turmas (user_id);
-create index if not exists idx_turmas_nucleo on public.turmas (nucleo_id);
+create index if not exists idx_recebimentos_data on public.recebimentos (data desc);
+create index if not exists idx_recebimentos_aluno on public.recebimentos (aluno_id);
+create index if not exists idx_repasses_referencia on public.repasses (mes_referencia);
+create index if not exists idx_repasses_professor on public.repasses (professor_id);
 
 -- ── updated_at automático em aulas ──
 create or replace function public.set_updated_at()
@@ -213,11 +168,6 @@ create trigger trg_app_settings_updated_at
   before update on public.app_settings
   for each row execute function public.set_updated_at();
 
-drop trigger if exists trg_mensalidades_updated_at on public.mensalidades;
-create trigger trg_mensalidades_updated_at
-  before update on public.mensalidades
-  for each row execute function public.set_updated_at();
-
 -- ═══════════════════════════════════════════════════════════════
 -- ROW LEVEL SECURITY — app de equipe: qualquer usuário autenticado
 -- vê e edita os dados de todo mundo (dados compartilhados do time,
@@ -231,9 +181,9 @@ alter table public.professores enable row level security;
 alter table public.responsaveis enable row level security;
 alter table public.alunos enable row level security;
 alter table public.aulas enable row level security;
+alter table public.recebimentos enable row level security;
+alter table public.repasses enable row level security;
 alter table public.app_settings enable row level security;
-alter table public.mensalidades enable row level security;
-alter table public.turmas enable row level security;
 
 drop policy if exists "nucleos_owner" on public.nucleos;
 drop policy if exists "nucleos_team" on public.nucleos;
@@ -260,12 +210,12 @@ drop policy if exists "aulas_team" on public.aulas;
 create policy "aulas_team" on public.aulas
   for all using (auth.uid() is not null) with check (auth.uid() is not null);
 
-drop policy if exists "mensalidades_team" on public.mensalidades;
-create policy "mensalidades_team" on public.mensalidades
+drop policy if exists "recebimentos_team" on public.recebimentos;
+create policy "recebimentos_team" on public.recebimentos
   for all using (auth.uid() is not null) with check (auth.uid() is not null);
 
-drop policy if exists "turmas_team" on public.turmas;
-create policy "turmas_team" on public.turmas
+drop policy if exists "repasses_team" on public.repasses;
+create policy "repasses_team" on public.repasses
   for all using (auth.uid() is not null) with check (auth.uid() is not null);
 
 -- app_settings: qualquer um (mesmo deslogado) pode LER — a tela de login

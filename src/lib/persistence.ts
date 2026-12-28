@@ -3,7 +3,8 @@ import type { Backup } from '../types/domain';
 export const STORAGE_KEY = 'xadrez-v2';
 
 /**
- * Carrega os dados do localStorage. Mantém compatibilidade com o formato
+ * Carrega os dados locais. Usado no modo dev e para migração de dados antigos.
+ * Mantém compatibilidade com o formato
  * antigo (v1) do app em HTML/JS puro, aplicando a mesma migração que o
  * script.js original fazia (campo `pago` default true).
  */

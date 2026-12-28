@@ -3,12 +3,17 @@ import { computed, ref, watch } from 'vue';
 import { useUiStore } from '../../stores/ui';
 import { useAulasStore } from '../../stores/aulas';
 import { useCatalogStore } from '../../stores/catalog';
+import { useFinanceStore } from '../../stores/finance';
+import { useSettingsStore } from '../../stores/settings';
+import { ratearRecebido } from '../../lib/financial';
 import { getMonthRef, monthLabel, aulaInMonth } from '../../lib/helpers';
 import { textoFechamentoMes } from '../../lib/reports';
 
 const ui = useUiStore();
 const aulasStore = useAulasStore();
 const catalog = useCatalogStore();
+const finance = useFinanceStore();
+const settings = useSettingsStore();
 
 const shareMesOffset = ref(0);
 watch(() => ui.modals.compartilhar, (aberto) => { if (aberto) shareMesOffset.value = 0; });
@@ -22,17 +27,29 @@ const pendsDoMes = computed(() => aulasStore.todasPendencias
   .filter(p => p.aulas.length > 0)
   .map(p => ({ ...p, total: p.aulas.reduce((s, i) => s + i.valor, 0) })));
 
-const calc = { total: aulasStore.valorAula, porPeso: aulasStore.valorPorPesoAula };
-const textoCompartilhar = computed(() => textoFechamentoMes(shareMesLabel.value, shareAulasMes.value, pendsDoMes.value, catalog, calc));
-const podeCompartilharNativo = computed(() => !!navigator.share);
+const calc = {
+  total: aulasStore.valorAula,
+  porPeso: aulasStore.valorPorPesoAula,
+  recebido: finance.recebidoAula,
+  rateio: (aula: (typeof shareAulasMes.value)[number]) => ratearRecebido(aula, finance.recebidoAula(aula)),
+};
+const textoCompartilhar = computed(() => textoFechamentoMes(
+  shareMesLabel.value,
+  shareAulasMes.value,
+  pendsDoMes.value,
+  catalog,
+  calc,
+  { chavePix: settings.chavePix, nomeRecebedor: settings.nomeRecebedor },
+));
 
 function copiarTexto(): void {
   navigator.clipboard.writeText(textoCompartilhar.value)
     .then(() => ui.showToast('Texto copiado!'))
     .catch(() => ui.showToast('Não foi possível copiar.'));
 }
-function compartilharNativo(): void {
-  navigator.share({ title: `Clube de Xadrez — ${shareMesLabel.value}`, text: textoCompartilhar.value }).catch(() => {});
+function compartilharWhatsApp(): void {
+  window.open(`https://wa.me/?text=${encodeURIComponent(textoCompartilhar.value)}`, '_blank', 'noopener');
+  copiarTexto();
 }
 </script>
 
@@ -54,7 +71,7 @@ function compartilharNativo(): void {
       <div class="modal-footer">
         <div class="d-flex gap-2">
           <button class="btn btn-outline-secondary flex-fill" @click="copiarTexto"><i class="bi bi-clipboard"></i> Copiar</button>
-          <button class="btn-gold flex-fill justify-content-center" @click="compartilharNativo" v-if="podeCompartilharNativo"><i class="bi bi-share"></i> Compartilhar</button>
+          <button class="btn-gold flex-fill justify-content-center" @click="compartilharWhatsApp"><i class="bi bi-whatsapp"></i> WhatsApp</button>
         </div>
       </div>
     </div>

@@ -3,13 +3,20 @@ import { computed, ref } from 'vue';
 import { useUiStore } from '../../stores/ui';
 import { useCatalogStore } from '../../stores/catalog';
 import type { Responsavel } from '../../types/domain';
-import { nomeResponsavel } from '../../lib/helpers';
+import { emailResponsavel, nomeResponsavel, telefoneResponsavel } from '../../lib/helpers';
 
 const ui = useUiStore();
 const catalog = useCatalogStore();
 
 const mostrarTodos = ref(false);
 const responsaveisExibidos = computed(() => mostrarTodos.value ? catalog.responsaveis : catalog.responsaveisAtivos);
+const parentescoLabel: Record<Responsavel['parentesco'], string> = {
+  pai: 'Pai',
+  mae: 'Mãe',
+  responsavel: 'Responsável',
+  avo: 'Avô/Avó',
+  outro: 'Outro',
+};
 
 function delResp(id: string): void {
   ui.askConfirm(async () => { await catalog.delResp(id); ui.showToast('Responsável removido.'); });
@@ -85,15 +92,10 @@ function toggleAtivoResp(resp: Responsavel): void {
           <div class="meta mt-1 d-flex flex-wrap gap-2">
             <span class="badge rounded-pill" :class="resp.ativo ? 'text-bg-success' : 'text-bg-danger'" style="font-size:.65rem">{{ resp.ativo ? 'Ativo' : 'Inativo' }}</span>
           </div>
-          <div v-if="resp.nomePai" class="meta mt-1 d-flex flex-wrap gap-2">
-            <span><i class="bi bi-person-fill"></i> Pai: {{ resp.nomePai }}</span>
-            <span v-if="resp.telefonePai"><i class="bi bi-phone"></i> {{ resp.telefonePai }}</span>
-            <span v-if="resp.emailPai"><i class="bi bi-envelope"></i> {{ resp.emailPai }}</span>
-          </div>
-          <div v-if="resp.nomeMae" class="meta mt-1 d-flex flex-wrap gap-2">
-            <span><i class="bi bi-person-fill"></i> Mãe: {{ resp.nomeMae }}</span>
-            <span v-if="resp.telefoneMae"><i class="bi bi-phone"></i> {{ resp.telefoneMae }}</span>
-            <span v-if="resp.emailMae"><i class="bi bi-envelope"></i> {{ resp.emailMae }}</span>
+          <div class="meta mt-1 d-flex flex-wrap gap-2">
+            <span><i class="bi bi-person-fill"></i> {{ parentescoLabel[resp.parentesco] }}</span>
+            <span v-if="telefoneResponsavel(resp)"><i class="bi bi-phone"></i> {{ telefoneResponsavel(resp) }}</span>
+            <span v-if="emailResponsavel(resp)"><i class="bi bi-envelope"></i> {{ emailResponsavel(resp) }}</span>
           </div>
           <div class="alunos-vinculados" v-if="catalog.getAlunosDoResponsavel(resp.id).length > 0">
             <span v-for="al in catalog.getAlunosDoResponsavel(resp.id)" :key="al.id" class="badge av-chip">

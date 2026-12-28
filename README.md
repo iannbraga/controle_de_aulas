@@ -1,6 +1,6 @@
 ## Clube de Xadrez — Gestão de Aulas
 
-Aplicação web **mobile-first** em **Vite + Vue 3 + TypeScript + Pinia + Bootstrap**, sem backend (por enquanto — ver "Próximos passos"), que persiste os dados no `localStorage` do navegador.
+Aplicação web **mobile-first** em **Vite + Vue 3 + TypeScript + Pinia + Bootstrap**. No desenvolvimento, usa por padrão um banco local no `localStorage`; fora do modo dev, usa Supabase para autenticação e persistência.
 
 Este projeto foi migrado a partir de uma versão anterior em HTML/JS puro (Vue 3 via CDN, sem build). O formato dos dados salvos no `localStorage` (chave `xadrez-v2`) foi mantido — backups exportados pela versão antiga continuam podendo ser importados aqui.
 
@@ -8,9 +8,13 @@ Este projeto foi migrado a partir de uma versão anterior em HTML/JS puro (Vue 3
 
 ### Desenvolvimento
 
+O `npm run dev` inicia sem exigir credenciais ou conexão com Supabase. Nesse modo, a aplicação usa o `localStorage` do navegador (chave `xadrez-v2`), incluindo compatibilidade com backups antigos. Os dados ficam somente nesse navegador; use Exportar backup para transferi-los.
+
+Para testar o backend Supabase durante o desenvolvimento, configure `VITE_DATA_MODE=supabase`, `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` no `.env`.
+
 ```bash
 npm install
-npm run dev       # servidor de desenvolvimento
+npm run dev       # banco local por padrão; Supabase com VITE_DATA_MODE=supabase
 npm run build     # build de produção (roda type-check com vue-tsc antes)
 npm run preview   # serve o build de produção localmente
 ```
@@ -23,6 +27,7 @@ src/
   lib/helpers.ts          # funções puras (datas, cálculo financeiro)
   lib/reports.ts          # agrupamentos e textos de fechamento/compartilhamento
   lib/persistence.ts       # leitura/escrita no localStorage (compatível com v1/v2)
+  lib/localDatabase.ts     # persistência local usada no desenvolvimento
   stores/catalog.ts        # Pinia: professores, alunos, núcleos, responsáveis
   stores/aulas.ts           # Pinia: aulas, pendências, formulário de aula
   stores/ui.ts               # Pinia: navegação, modais, toasts, formulários de cadastro
@@ -44,7 +49,7 @@ A cada aula o sistema calcula: total arrecadado → soma dos pesos dos professor
 **Dashboard mensal (Home)**, **tela Financeiro** (fechamento consolidado por período), **Pendências** (controle de alunos com aulas não pagas), **Compartilhamento** de fechamento (texto formatado pra WhatsApp) e cobrança individual por responsável via WhatsApp com chave Pix.
 
 **Exportação / Importação**
-Backup completo em `.json` para migração entre dispositivos ou compartilhamento.
+Backup completo em `.json` para migração entre dispositivos ou compartilhamento. A importação acrescenta os dados por padrão; marque **Apagar todos os dados antes de importar** para substituir o banco atual pelo backup.
 
 ---
 
@@ -85,5 +90,4 @@ O total dos pagamentos sempre fecha exatamente igual ao total arrecadado — nen
 
 ## Próximos passos
 
-- **Supabase**: substituir a persistência local (`localStorage`) por um backend real (auth, sincronização entre dispositivos, múltiplos usuários).
 - Controle de inadimplência mais robusto, histórico individual do aluno, exportação PDF/Excel, relatórios avançados.

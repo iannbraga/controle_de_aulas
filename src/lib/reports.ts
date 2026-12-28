@@ -1,16 +1,17 @@
 import type { Aula, GrupoPorNucleo, FinPorNucleo, FechamentoProfessor } from '../types/domain';
-import { alunosPresentes, NUCLEO_COLORS, formatDate } from './helpers';
+import { alunosPresentes, NUCLEO_COLORS, formatDate, formatarMoeda } from './helpers';
+import type { RateioProfessor } from './financial';
 import type { useCatalogStore } from '../stores/catalog';
 
 type Catalog = ReturnType<typeof useCatalogStore>;
 
-// Cálculo do valor de uma aula é injetado pelo caller (normalmente
-// aulasStore.valorAula/valorPorPesoAula) porque depende da forma de
-// cobrança do núcleo: 'porAula' soma o valorPago dos presentes; 'mensalidade'
-// rateia o total de mensalidades do mês pelo número de aulas do mês.
+// Cálculo do valor de uma aula é injetado pelo caller porque depende dos
+// valores registrados para os alunos presentes.
 export interface CalcAula {
   total: (aula: Aula) => number;
   porPeso: (aula: Aula) => number;
+  recebido: (aula: Aula) => number;
+  rateio: (aula: Aula) => RateioProfessor[];
 }
 
 export function agruparPorNucleo(lista: Aula[], catalog: Catalog, calc: CalcAula): GrupoPorNucleo[] {
@@ -39,22 +40,23 @@ export function finPorNucleo(lista: Aula[], catalog: Catalog, calc: CalcAula): F
 export function finFechamento(lista: Aula[], catalog: Catalog, calc: CalcAula): FechamentoProfessor[] {
   const map: Record<string, FechamentoProfessor & { nucleoMap: Record<string, { valor: number; numAulas: number }> }> = {};
   for (const aula of lista) {
-    const vpp = calc.porPeso(aula);
     const nucId = aula.nucleoId || '__sem_nucleo__';
-    for (const ap of aula.professores) {
-      if (!map[ap.professorId]) {
-        map[ap.professorId] = {
-          profId: ap.professorId, nome: catalog.getProfNome(ap.professorId),
+    const rateio = calc.rateio(aula);
+    for (const parte of rateio) {
+      if (!map[parte.professorId]) {
+        map[parte.professorId] = {
+          profId: parte.professorId, nome: parte.professorNome || catalog.getProfNome(parte.professorId),
           total: 0, numAulas: 0, pesoTotal: 0, pesoMedio: 0, porNucleo: [], nucleoMap: {},
         };
       }
-      const gain = ap.pesoAplicado * vpp;
-      map[ap.professorId].total += gain;
-      map[ap.professorId].numAulas += 1;
-      map[ap.professorId].pesoTotal += ap.pesoAplicado;
-      if (!map[ap.professorId].nucleoMap[nucId]) map[ap.professorId].nucleoMap[nucId] = { valor: 0, numAulas: 0 };
-      map[ap.professorId].nucleoMap[nucId].valor += gain;
-      map[ap.professorId].nucleoMap[nucId].numAulas += 1;
+      const gain = parte.valor;
+      const item = aula.professores.find(professor => professor.professorId === parte.professorId);
+      map[parte.professorId].total += gain;
+      map[parte.professorId].numAulas += 1;
+      map[parte.professorId].pesoTotal += item?.pesoAplicado ?? 0;
+      if (!map[parte.professorId].nucleoMap[nucId]) map[parte.professorId].nucleoMap[nucId] = { valor: 0, numAulas: 0 };
+      map[parte.professorId].nucleoMap[nucId].valor += gain;
+      map[parte.professorId].nucleoMap[nucId].numAulas += 1;
     }
   }
   const nucleoIds = [...new Set(lista.map(a => a.nucleoId || '__sem_nucleo__'))];
@@ -76,7 +78,14 @@ export function finFechamento(lista: Aula[], catalog: Catalog, calc: CalcAula): 
     .sort((a, b) => b.total - a.total);
 }
 
-export function textoFechamentoMes(mesLabelRaw: string, lista: Aula[], pendencias: { aulas: { data: string }[]; total: number }[] | undefined, catalog: Catalog, calc: CalcAula): string {
+export function textoFechamentoMes(
+  mesLabelRaw: string,
+  lista: Aula[],
+  pendencias: { aulas: { data: string }[]; total: number }[] | undefined,
+  catalog: Catalog,
+  calc: CalcAula,
+  config: { chavePix: string; nomeRecebedor: string },
+): string {
   const mes = mesLabelRaw.charAt(0).toUpperCase() + mesLabelRaw.slice(1);
   const linhas: string[] = [];
   linhas.push(`♟ Clube de Xadrez — ${mes}`);
@@ -84,24 +93,30 @@ export function textoFechamentoMes(mesLabelRaw: string, lista: Aula[], pendencia
   linhas.push(`📋 Aulas realizadas: ${lista.length}`);
   linhas.push(`👥 Total de presenças: ${lista.reduce((s, a) => s + alunosPresentes(a), 0)}`);
   const total = lista.reduce((s, a) => s + calc.total(a), 0);
-  linhas.push(`💰 Total arrecadado: R$ ${total.toFixed(2)}`);
+  const recebido = lista.reduce((s, aula) => s + calc.recebido(aula), 0);
+  const pendente = lista.reduce((s, aula) => s + Math.max(0, calc.total(aula) - calc.recebido(aula)), 0);
+  linhas.push(`💰 Previsto: ${formatarMoeda(total)}`);
+  linhas.push(`✅ Recebido: ${formatarMoeda(recebido)}`);
+  linhas.push(`⚠️ A receber: ${formatarMoeda(pendente)}`);
   if (pendencias && pendencias.length > 0) {
     const totalPend = pendencias.reduce((s, p) => s + p.total, 0);
-    linhas.push(`⚠️ Pendências: ${pendencias.length} aluno(s) · R$ ${totalPend.toFixed(2)}`);
+    linhas.push(`⚠️ Pendências: ${pendencias.length} aluno(s) · ${formatarMoeda(totalPend)}`);
   }
   linhas.push('');
   const fechamento = finFechamento(lista, catalog, calc);
   if (fechamento.length > 0) {
     linhas.push('💵 Pagamento dos professores:');
-    for (const fp of fechamento) linhas.push(`  • ${fp.nome}: R$ ${fp.total.toFixed(2)} (${fp.numAulas} aula${fp.numAulas > 1 ? 's' : ''})`);
+    for (const fp of fechamento) linhas.push(`  • ${fp.nome}: ${formatarMoeda(fp.total)} (${fp.numAulas} aula${fp.numAulas > 1 ? 's' : ''})`);
     linhas.push('');
   }
   if (lista.length > 0) {
     linhas.push('📅 Aulas:');
     for (const aula of lista) {
-      linhas.push(`  ${formatDate(aula.data)} — ${catalog.getNucleoNome(aula.nucleoId)}`);
-      linhas.push(`    ${alunosPresentes(aula)} aluno(s) · R$ ${calc.total(aula).toFixed(2)} · ${aula.professores.map(ap => catalog.getProfNome(ap.professorId)).join(', ') || '—'}`);
+      linhas.push(`  ${formatDate(aula.data)} — ${aula.nucleoNome || catalog.getNucleoNome(aula.nucleoId)}`);
+      linhas.push(`    ${alunosPresentes(aula)} aluno(s) · previsto ${formatarMoeda(calc.total(aula))} · recebido ${formatarMoeda(calc.recebido(aula))}`);
     }
   }
+  if (config.chavePix.trim()) linhas.push(`Chave Pix: ${config.chavePix.trim()}`);
+  if (config.nomeRecebedor.trim()) linhas.push(`Recebedor: ${config.nomeRecebedor.trim()}`);
   return linhas.join('\n');
 }

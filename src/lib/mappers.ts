@@ -2,27 +2,14 @@
 // domínio da aplicação (camelCase) — mantém o resto do app (stores, views,
 // modais) exatamente como estava antes do Supabase.
 
-import type { NucleoRow, ProfessorRow, ResponsavelRow, AlunoRow, AulaRow, MensalidadeRow, TurmaRow } from '../types/db';
-import type { Nucleo, Professor, Responsavel, Aluno, Aula, AulaProfessor, AulaAluno, Mensalidade, FormaCobranca, DiaSemana, Turma } from '../types/domain';
+import type { NucleoRow, ProfessorRow, ResponsavelRow, AlunoRow, AulaRow, RecebimentoRow, RepasseRow } from '../types/db';
+import type { Nucleo, Professor, Responsavel, Aluno, Aula, AulaProfessor, AulaAluno, Recebimento, Repasse, AlocacaoRecebimento } from '../types/domain';
 
 export function nucleoFromRow(r: NucleoRow): Nucleo {
-  return {
-    id: r.id, nome: r.nome, endereco: r.endereco ?? '', observacoes: r.observacoes ?? '',
-    formaCobranca: (r.forma_cobranca as FormaCobranca) || 'porAula', horarios: r.horarios ?? [], ativo: r.ativo,
-  };
+  return { id: r.id, nome: r.nome, endereco: r.endereco ?? '', observacoes: r.observacoes ?? '', ativo: r.ativo };
 }
 export function nucleoToRow(n: Nucleo) {
-  return {
-    nome: n.nome, endereco: n.endereco, observacoes: n.observacoes, forma_cobranca: n.formaCobranca || 'porAula',
-    horarios: n.horarios ?? [], ativo: n.ativo,
-  };
-}
-
-export function turmaFromRow(r: TurmaRow): Turma {
-  return { id: r.id, nucleoId: r.nucleo_id, diaSemana: r.dia_semana as DiaSemana, horario: r.horario, ativo: r.ativo };
-}
-export function turmaToRow(t: Turma) {
-  return { nucleo_id: t.nucleoId, dia_semana: t.diaSemana, horario: t.horario, ativo: t.ativo };
+  return { nome: n.nome, endereco: n.endereco, observacoes: n.observacoes, ativo: n.ativo };
 }
 
 export function professorFromRow(r: ProfessorRow): Professor {
@@ -33,17 +20,27 @@ export function professorToRow(p: Professor) {
 }
 
 export function responsavelFromRow(r: ResponsavelRow): Responsavel {
+  const nomeLegado = [r.nome_pai, r.nome_mae].filter(Boolean).join(' e ');
+  const parentescoLegado = r.nome_pai && !r.nome_mae ? 'pai' : r.nome_mae && !r.nome_pai ? 'mae' : 'responsavel';
+  const parentescosValidos = ['pai', 'mae', 'responsavel', 'avo', 'outro'] as const;
+  const possuiContatoGenerico = !!(r.nome ?? '').trim();
+  const parentesco = !possuiContatoGenerico && nomeLegado
+    ? parentescoLegado
+    : parentescosValidos.includes(r.parentesco as typeof parentescosValidos[number])
+    ? r.parentesco as Responsavel['parentesco']
+    : parentescoLegado;
   return {
     id: r.id,
-    nomePai: r.nome_pai ?? '', telefonePai: r.telefone_pai ?? '', emailPai: r.email_pai ?? '',
-    nomeMae: r.nome_mae ?? '', telefoneMae: r.telefone_mae ?? '', emailMae: r.email_mae ?? '',
+    nome: (r.nome ?? '').trim() || nomeLegado,
+    parentesco,
+    telefone: (r.telefone ?? '').trim() || r.telefone_pai || r.telefone_mae || '',
+    email: (r.email ?? '').trim() || r.email_pai || r.email_mae || '',
     observacoes: r.observacoes ?? '', ativo: r.ativo,
   };
 }
 export function responsavelToRow(r: Responsavel) {
   return {
-    nome_pai: r.nomePai, telefone_pai: r.telefonePai, email_pai: r.emailPai,
-    nome_mae: r.nomeMae, telefone_mae: r.telefoneMae, email_mae: r.emailMae,
+    nome: r.nome, telefone: r.telefone, email: r.email, parentesco: r.parentesco,
     observacoes: r.observacoes, ativo: r.ativo,
   };
 }
@@ -51,44 +48,76 @@ export function responsavelToRow(r: Responsavel) {
 export function alunoFromRow(r: AlunoRow): Aluno {
   return {
     id: r.id, nome: r.nome, telefone: r.telefone ?? '', responsavelId: r.responsavel_id ?? '',
-    nucleoId: r.nucleo_id ?? '', valorPadrao: r.valor_padrao, valorMensalidade: r.valor_mensalidade ?? 0,
-    turmaId: r.turma_id ?? '',
+    valorPadrao: r.valor_padrao,
     observacoes: r.observacoes ?? '', ativo: r.ativo,
   };
 }
 export function alunoToRow(a: Aluno) {
   return {
     nome: a.nome, telefone: a.telefone, responsavel_id: a.responsavelId || null,
-    nucleo_id: a.nucleoId || null, valor_padrao: a.valorPadrao, valor_mensalidade: a.valorMensalidade || 0,
-    turma_id: a.turmaId || null,
+    valor_padrao: a.valorPadrao,
     observacoes: a.observacoes, ativo: a.ativo,
-  };
-}
-
-export function mensalidadeFromRow(r: MensalidadeRow): Mensalidade {
-  return {
-    id: r.id, alunoId: r.aluno_id, nucleoId: r.nucleo_id, ano: r.ano, mes: r.mes,
-    valor: r.valor, pago: r.pago, dataPagamento: r.data_pagamento,
-  };
-}
-export function mensalidadeToRow(m: Mensalidade) {
-  return {
-    aluno_id: m.alunoId, nucleo_id: m.nucleoId, ano: m.ano, mes: m.mes,
-    valor: m.valor, pago: m.pago, data_pagamento: m.dataPagamento,
   };
 }
 
 export function aulaFromRow(r: AulaRow): Aula {
   return {
-    id: r.id, data: r.data, nucleoId: r.nucleo_id ?? '', turmaId: r.turma_id ?? '',
+    id: r.id, data: r.data, nucleoId: r.nucleo_id ?? '', nucleoNome: r.nucleo_nome ?? '',
     professores: (r.professores as AulaProfessor[]) ?? [],
-    alunos: (r.alunos as AulaAluno[]) ?? [],
+    alunos: ((r.alunos as AulaAluno[]) ?? []).map(({ alunoId, alunoNome, valorPago, presente }) => ({
+      alunoId, alunoNome, valorPago, presente,
+    })),
     observacoes: r.observacoes ?? '',
   };
 }
 export function aulaToRow(a: Aula) {
   return {
-    data: a.data, nucleo_id: a.nucleoId || null, turma_id: a.turmaId || null,
-    professores: a.professores, alunos: a.alunos, observacoes: a.observacoes,
+    data: a.data, nucleo_id: a.nucleoId || null, nucleo_nome: a.nucleoNome ?? '',
+    professores: a.professores.map(({ professorId, professorNome, pesoAplicado }) => ({ professorId, professorNome, pesoAplicado })),
+    alunos: a.alunos.map(({ alunoId, alunoNome, valorPago, presente }) => ({ alunoId, alunoNome, valorPago, presente })),
+    observacoes: a.observacoes,
+  };
+}
+
+export function recebimentoFromRow(row: RecebimentoRow): Recebimento {
+  const alocacoes = Array.isArray(row.alocacoes) ? row.alocacoes as AlocacaoRecebimento[] : [];
+  return {
+    id: row.id,
+    alunoId: row.aluno_id,
+    alunoNome: row.aluno_nome,
+    data: row.data,
+    forma: row.forma,
+    valor: Number(row.valor),
+    alocacoes,
+  };
+}
+export function recebimentoToRow(recebimento: Recebimento) {
+  return {
+    aluno_id: recebimento.alunoId,
+    aluno_nome: recebimento.alunoNome,
+    data: recebimento.data,
+    forma: recebimento.forma,
+    valor: recebimento.valor,
+    alocacoes: recebimento.alocacoes,
+  };
+}
+
+export function repasseFromRow(row: RepasseRow): Repasse {
+  return {
+    id: row.id,
+    professorId: row.professor_id,
+    professorNome: row.professor_nome,
+    data: row.data,
+    mesReferencia: row.mes_referencia,
+    valor: Number(row.valor),
+  };
+}
+export function repasseToRow(repasse: Repasse) {
+  return {
+    professor_id: repasse.professorId,
+    professor_nome: repasse.professorNome,
+    data: repasse.data,
+    mes_referencia: repasse.mesReferencia,
+    valor: repasse.valor,
   };
 }

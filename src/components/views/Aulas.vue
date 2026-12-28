@@ -3,27 +3,66 @@ import { computed, ref } from 'vue';
 import { useUiStore } from '../../stores/ui';
 import { useAulasStore } from '../../stores/aulas';
 import { useCatalogStore } from '../../stores/catalog';
-import { getMonthRef, monthLabel, aulaInMonth, alunosPresentes, formatDate } from '../../lib/helpers';
-import { agruparPorNucleo } from '../../lib/reports';
-import type { Aula } from '../../types/domain';
+import { useFinanceStore } from '../../stores/finance';
+import { alunosPresentes, formatDate, formatarMoeda, monthLabel } from '../../lib/helpers';
+import { ratearRecebido } from '../../lib/financial';
+import type { Aula, MonthRef } from '../../types/domain';
 
 const ui = useUiStore();
 const aulasStore = useAulasStore();
 const catalog = useCatalogStore();
+const finance = useFinanceStore();
+const busca = ref('');
 
-const aulaMesOffset = ref(0);
-const aulaViewRef = computed(() => getMonthRef(aulaMesOffset.value));
-const aulaMesLabel = computed(() => monthLabel(aulaViewRef.value));
+const aulasFiltradas = computed(() => {
+  const termo = busca.value.trim().toLocaleLowerCase('pt-BR');
+  if (!termo) return aulasStore.aulasSorted;
+  return aulasStore.aulasSorted.filter(aula => {
+    const texto = [
+      aula.data,
+      formatDate(aula.data),
+      aula.nucleoNome || catalog.getNucleoNome(aula.nucleoId),
+      aula.observacoes,
+      ...aula.professores.map(professor => professor.professorNome || catalog.getProfNome(professor.professorId)),
+      ...aula.alunos.filter(aluno => aluno.presente).map(aluno => aluno.alunoNome || catalog.getAlunoNome(aluno.alunoId)),
+    ].join(' ').toLocaleLowerCase('pt-BR');
+    return texto.includes(termo);
+  });
+});
 
-const aulasSortedMes = computed(() => aulasStore.aulasSorted.filter(a => aulaInMonth(a, aulaViewRef.value.year, aulaViewRef.value.month)));
-const calc = { total: aulasStore.valorAula, porPeso: aulasStore.valorPorPesoAula };
-const aulasSortedMesPorNucleo = computed(() => agruparPorNucleo(aulasSortedMes.value, catalog, calc));
+const gruposMes = computed(() => {
+  const grupos = new Map<string, Aula[]>();
+  for (const aula of aulasFiltradas.value) {
+    const chave = aula.data.slice(0, 7);
+    if (!grupos.has(chave)) grupos.set(chave, []);
+    grupos.get(chave)!.push(aula);
+  }
+  return [...grupos.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([chave, aulas]) => {
+    const [year, month] = chave.split('-').map(Number);
+    const mes: MonthRef = { year, month: month - 1 };
+    const previsto = aulas.reduce((total, aula) => total + aulasStore.valorAula(aula), 0);
+    const recebido = aulas.reduce((total, aula) => total + finance.recebidoAula(aula), 0);
+    return {
+      chave,
+      label: monthLabel(mes),
+      aulas,
+      previsto,
+      recebido,
+      pendente: aulas.reduce((total, aula) => total + finance.saldoAula(aula), 0),
+      presencas: aulas.reduce((total, aula) => total + alunosPresentes(aula), 0),
+    };
+  });
+});
 
-function getProfNomes(aula: Aula): string {
-  return aula.professores.map(ap => catalog.getProfNome(ap.professorId)).join(', ') || '—';
+function nomeProfessor(aula: Aula, professorId: string): string {
+  const professor = aula.professores.find(item => item.professorId === professorId);
+  return professor?.professorNome || catalog.getProfNome(professorId);
 }
-
-function openNovaAula(): void {
+function nomeAluno(aula: Aula, alunoId: string): string {
+  const aluno = aula.alunos.find(item => item.alunoId === alunoId);
+  return aluno?.alunoNome || catalog.getAlunoNome(alunoId);
+}
+function abrirNovaAula(): void {
   aulasStore.openNovaAula();
   ui.modals.aula = true;
 }
@@ -31,12 +70,42 @@ function editarAula(aula: Aula): void {
   aulasStore.editarAula(aula);
   ui.modals.aula = true;
 }
-function openFinanceiro(aula: Aula): void {
+function abrirFinanceiro(aula: Aula): void {
   aulasStore.openFinanceiro(aula);
   ui.modals.financeiro = true;
 }
-function delAula(id: string): void {
-  ui.askConfirm(async () => { await aulasStore.delAula(id); ui.showToast('Aula removida.'); });
+async function compartilharAula(aula: Aula): Promise<void> {
+  const recebido = finance.recebidoAula(aula);
+  const professores = ratearRecebido(aula, recebido);
+  const presentes = aula.alunos.filter(aluno => aluno.presente);
+  const linhas = [
+    `Aula ${formatDate(aula.data)} — ${aula.nucleoNome || catalog.getNucleoNome(aula.nucleoId)}`,
+    `Presentes: ${presentes.map(aluno => nomeAluno(aula, aluno.alunoId)).join(', ') || 'nenhum'}`,
+    `Previsto: ${formatarMoeda(aulasStore.valorAula(aula))}`,
+    `Recebido: ${formatarMoeda(recebido)}`,
+    'Pagamento dos professores:',
+    ...professores.map(professor => `  ${nomeProfessor(aula, professor.professorId)} (peso ${professor.peso}): ${formatarMoeda(professor.valor)}`),
+  ];
+  try {
+    await navigator.clipboard.writeText(linhas.join('\n'));
+    ui.showToast('Resumo da aula copiado!');
+  } catch {
+    ui.showToast('Não foi possível copiar o resumo.');
+  }
+}
+function excluirAula(aula: Aula): void {
+  if (finance.recebeuAlgoNaAula(aula.id)) {
+    ui.showToast('Estorne os recebimentos desta aula antes de excluí-la.');
+    return;
+  }
+  ui.askConfirm(async () => {
+    try {
+      await aulasStore.delAula(aula.id);
+      ui.showToast('Aula removida.');
+    } catch (error) {
+      ui.showToast(error instanceof Error ? error.message : 'Erro ao excluir aula.');
+    }
+  }, { title: 'Excluir aula?', message: 'A exclusão não pode ser desfeita.', confirmLabel: 'Excluir' });
 }
 </script>
 
@@ -44,46 +113,44 @@ function delAula(id: string): void {
   <div class="main-view">
     <div class="section-header">
       <div class="section-title">Aulas</div>
-      <button class="btn-gold" @click="openNovaAula"><i class="bi bi-plus-lg"></i> Nova</button>
+      <button class="btn-gold" @click="abrirNovaAula"><i class="bi bi-plus-lg"></i> Nova aula</button>
     </div>
-    <div class="mes-nav">
-      <button class="mes-btn" @click="aulaMesOffset--">‹</button>
-      <div class="mes-label">{{ aulaMesLabel }}</div>
-      <button class="mes-btn" @click="aulaMesOffset++" :disabled="aulaMesOffset >= 0">›</button>
+    <div class="mb-3">
+      <input v-model="busca" class="form-control" type="search" placeholder="Buscar núcleo, professor, data ou observação" />
     </div>
-    <div v-if="aulasSortedMes.length === 0" class="empty-state">
-      <i class="bi bi-journal-x"></i> Nenhuma aula neste mês.<br><span style="font-size:.8rem">Toque em "Nova" para começar.</span>
-    </div>
-    <div v-for="grupo in aulasSortedMesPorNucleo" :key="grupo.nucleoId" class="mb-3">
-      <div class="nucleo-group-header"><i class="bi bi-geo-alt-fill"></i><span>{{ grupo.nome }}</span><span class="nucleo-group-total">R$ {{ grupo.total.toFixed(2) }}</span></div>
-      <div v-for="aula in grupo.aulas" :key="aula.id" class="card aula-card mb-2 mt-0" style="border-radius:0 0 8px 8px">
+    <div v-if="gruposMes.length === 0" class="empty-state"><i class="bi bi-journal-x"></i> Nenhuma aula encontrada.</div>
+    <section v-for="grupo in gruposMes" :key="grupo.chave" class="mb-4">
+      <div class="nucleo-group-header flex-wrap">
+        <strong>{{ grupo.label }}</strong>
+        <span>{{ grupo.aulas.length }} aula(s) · {{ grupo.presencas }} presença(s)</span>
+        <span class="ms-auto text-end">Previsto {{ formatarMoeda(grupo.previsto) }} · Recebido {{ formatarMoeda(grupo.recebido) }} · A receber {{ formatarMoeda(grupo.pendente) }}</span>
+      </div>
+      <div v-for="aula in grupo.aulas" :key="aula.id" class="card aula-card mb-2 mt-0">
         <div class="card-header aula-card-header">
           <div>
-            <div class="aula-date">{{ formatDate(aula.data) }}</div>
+            <div class="aula-date">{{ formatDate(aula.data) }} · {{ aula.nucleoNome || catalog.getNucleoNome(aula.nucleoId) }}</div>
+            <div class="aula-stat">{{ alunosPresentes(aula) }}/{{ aula.alunos.length }} presentes · {{ aulasStore.contarPendenciasAula(aula) }} pendência(s)</div>
           </div>
-          <div class="d-flex gap-2 align-items-center">
-            <div style="font-family:'DM Serif Display',serif;font-size:1.1rem;color:var(--chess-green)">R$ {{ aulasStore.valorAula(aula).toFixed(2) }}</div>
-            <div class="dropdown">
-              <button class="btn-icon" data-bs-toggle="dropdown" aria-expanded="false" title="Ações">
-                <i class="bi bi-three-dots-vertical"></i>
-              </button>
-              <ul class="dropdown-menu dropdown-menu-end">
-                <li><button class="dropdown-item" @click="openFinanceiro(aula)"><i class="bi bi-pie-chart-fill" style="color:var(--chess-gold)"></i> Financeiro</button></li>
-                <li><button class="dropdown-item" @click="editarAula(aula)"><i class="bi bi-pencil"></i> Editar</button></li>
-                <li><button class="dropdown-item text-danger" @click="delAula(aula.id)"><i class="bi bi-trash"></i> Excluir</button></li>
-              </ul>
-            </div>
+          <div class="d-flex align-items-center gap-2">
+            <button class="btn-icon" @click="abrirFinanceiro(aula)" title="Ver rateio"><i class="bi bi-pie-chart-fill"></i></button>
+            <button class="btn-icon" @click="editarAula(aula)" title="Editar"><i class="bi bi-pencil"></i></button>
+            <button class="btn-icon" @click="compartilharAula(aula)" title="Copiar resumo"><i class="bi bi-share"></i></button>
+            <button class="btn-icon text-danger" @click="excluirAula(aula)" title="Excluir"><i class="bi bi-trash"></i></button>
           </div>
         </div>
         <div class="card-body aula-card-body">
-          <div class="aula-stat mb-1"><i class="bi bi-people-fill"></i> {{ getProfNomes(aula) }}</div>
-          <div class="aula-stat"><i class="bi bi-person-check"></i> {{ alunosPresentes(aula) }} aluno(s) presente(s)</div>
-          <div v-if="aulasStore.aulaTempendencia(aula)" class="aula-stat mt-1" style="color:#e65100">
-            <i class="bi bi-exclamation-circle-fill"></i> {{ aulasStore.contarPendenciasAula(aula) }} pendência(s) nesta aula
+          <div v-if="aula.observacoes" class="aula-stat mb-1"><i class="bi bi-chat-left-text"></i> {{ aula.observacoes }}</div>
+          <div class="d-flex flex-wrap gap-3 mb-2">
+            <span>Previsto <strong>{{ formatarMoeda(aulasStore.valorAula(aula)) }}</strong></span>
+            <span>Recebido <strong class="text-success">{{ formatarMoeda(finance.recebidoAula(aula)) }}</strong></span>
+            <span>A receber <strong class="text-danger">{{ formatarMoeda(finance.saldoAula(aula)) }}</strong></span>
           </div>
-          <div v-if="aula.observacoes" class="aula-stat mt-1"><i class="bi bi-chat-left-text"></i> {{ aula.observacoes }}</div>
+          <div class="aula-stat mb-1"><i class="bi bi-people-fill"></i> Professores:</div>
+          <div v-for="parte in ratearRecebido(aula, finance.recebidoAula(aula))" :key="parte.professorId" class="aula-stat">
+            {{ nomeProfessor(aula, parte.professorId) }} · peso {{ parte.peso }} · {{ formatarMoeda(parte.valor) }}
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>

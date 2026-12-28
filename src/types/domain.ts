@@ -3,14 +3,6 @@
 
 export type NivelProfessor = 'principal' | 'professor' | 'auxiliar' | 'trainee' | 'observador';
 
-// 'porAula' = cobra ao final do mês pelas aulas frequentadas (modelo original);
-// 'mensalidade' = aluno paga um valor fixo adiantado por mês (ex: Maple Bear).
-export type FormaCobranca = 'porAula' | 'mensalidade';
-
-// Dia da semana da aula fixa do aluno (usado em núcleos de mensalidade, onde
-// o aluno tem 1 aula fixa de 1h por semana, ex: toda segunda ou toda quinta).
-export type DiaSemana = 'domingo' | 'segunda' | 'terca' | 'quarta' | 'quinta' | 'sexta' | 'sabado';
-
 export interface Professor {
   id: string;
   nome: string;
@@ -21,14 +13,18 @@ export interface Professor {
 
 export interface Responsavel {
   id: string;
-  nomePai: string;
-  telefonePai: string;
-  emailPai: string;
-  nomeMae: string;
-  telefoneMae: string;
-  emailMae: string;
+  nome: string;
+  parentesco: 'pai' | 'mae' | 'responsavel' | 'avo' | 'outro';
+  telefone: string;
+  email: string;
   observacoes: string;
   ativo: boolean;
+  nomePai?: string;
+  telefonePai?: string;
+  emailPai?: string;
+  nomeMae?: string;
+  telefoneMae?: string;
+  emailMae?: string;
 }
 
 export interface Aluno {
@@ -36,10 +32,7 @@ export interface Aluno {
   nome: string;
   telefone: string;
   responsavelId: string;
-  nucleoId: string; // núcleo de matrícula (usado pra gerar a mensalidade dele)
   valorPadrao: number;
-  valorMensalidade: number;
-  turmaId: string; // turma (dia + horário fixo) — só usado em núcleos de mensalidade
   observacoes: string;
   ativo: boolean;
 }
@@ -49,53 +42,62 @@ export interface Nucleo {
   nome: string;
   endereco: string;
   observacoes: string;
-  formaCobranca: FormaCobranca;
-  horarios: string[]; // grade de horários oferecidos (ex: "08:00-09:00") — só relevante p/ mensalidade
   ativo: boolean;
-}
-
-// Turma = horário fixo semanal de um núcleo de mensalidade (dia da semana +
-// horário). Cada aluno de mensalidade se matricula numa turma; ao registrar
-// uma aula, a turma escolhida filtra quais alunos aparecem pra marcar presença.
-export interface Turma {
-  id: string;
-  nucleoId: string;
-  diaSemana: DiaSemana;
-  horario: string; // ex: "08:00-09:00", deve bater com um dos Nucleo.horarios
-  ativo: boolean;
-}
-
-export interface Mensalidade {
-  id: string;
-  alunoId: string;
-  nucleoId: string;
-  ano: number;
-  mes: number; // 0-indexado, igual ao Date do JS
-  valor: number;
-  pago: boolean;
-  dataPagamento: string | null;
 }
 
 export interface AulaProfessor {
   professorId: string;
+  professorNome?: string;
   pesoAplicado: number;
 }
 
 export interface AulaAluno {
   alunoId: string;
+  alunoNome?: string;
   valorPago: number;
   presente: boolean;
-  pago: boolean;
+  pago?: boolean;
 }
 
 export interface Aula {
   id: string;
   data: string; // yyyy-mm-dd
   nucleoId: string;
-  turmaId: string; // turma escolhida (só relevante p/ núcleos de mensalidade)
+  nucleoNome?: string;
   professores: AulaProfessor[];
   alunos: AulaAluno[];
   observacoes: string;
+}
+
+export type FormaRecebimento = 'pix' | 'dinheiro' | 'outro';
+
+export interface AlocacaoRecebimento {
+  aulaId: string;
+  valor: number;
+}
+
+export interface Recebimento {
+  id: string;
+  alunoId: string;
+  alunoNome: string;
+  data: string;
+  forma: FormaRecebimento;
+  valor: number;
+  alocacoes: AlocacaoRecebimento[];
+}
+
+export interface Repasse {
+  id: string;
+  professorId: string;
+  professorNome: string;
+  data: string;
+  mesReferencia: string;
+  valor: number;
+}
+
+export interface AppConfig {
+  chavePix: string;
+  nomeRecebedor: string;
 }
 
 export interface Backup {
@@ -104,8 +106,9 @@ export interface Backup {
   nucleos: Nucleo[];
   aulas: Aula[];
   responsaveis: Responsavel[];
-  mensalidades?: Mensalidade[];
-  turmas?: Turma[];
+  recebimentos: Recebimento[];
+  repasses: Repasse[];
+  config: AppConfig;
 }
 
 // ── Tipos auxiliares usados por telas/derivações ──
@@ -119,11 +122,15 @@ export interface PendenciaItem {
   aulaId: string;
   data: string;
   nucleoId: string;
+  nucleoNome?: string;
+  valorOriginal: number;
+  recebido: number;
   valor: number;
 }
 
 export interface PendenciaAluno {
   alunoId: string;
+  mesReferencia: string;
   nome: string;
   responsavel: string | null;
   responsavelTel: string | null;

@@ -5,13 +5,19 @@ import { useCatalogStore } from '../../stores/catalog';
 const ui = useUiStore();
 const catalog = useCatalogStore();
 
+function normalizarTelefone(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  input.value = input.value.replace(/\D/g, '');
+  ui.formResp.telefone = input.value;
+}
+
 async function salvar(): Promise<void> {
-  if (!ui.formResp.nomePai.trim() && !ui.formResp.nomeMae.trim()) {
-    ui.showToast('Informe o nome do pai e/ou da mãe.');
+  if (!ui.formResp.nome.trim()) {
+    ui.showToast('Informe o nome do responsável.');
     return;
   }
   try {
-    await catalog.salvarResp({ ...ui.formResp });
+    await catalog.salvarResp({ ...ui.formResp, nome: ui.formResp.nome.trim(), telefone: ui.formResp.telefone.replace(/\D/g, '') });
     ui.modals.resp = false;
     ui.showToast('Responsável salvo!');
   } catch {
@@ -28,50 +34,37 @@ async function salvar(): Promise<void> {
         <div class="modal-title"><i class="bi bi-person-badge-fill"></i> {{ ui.formResp.id ? 'Editar' : 'Novo' }} Responsável</div>
       </div>
       <div class="modal-body">
-      <div class="mb-2" style="font-size:0.73rem;color:var(--text-muted)">
-        <i class="bi bi-info-circle"></i> Preencha os dados de pelo menos um dos dois. Dá pra cadastrar pai e mãe juntos, como um único responsável.
-      </div>
-
-      <div class="mb-2" style="font-family:'DM Serif Display',serif;font-size:.95rem;color:var(--chess-dark-brown)">Pai</div>
-      <div class="mb-3">
-        <label class="form-label">Nome</label>
-        <input class="form-control" v-model="ui.formResp.nomePai" placeholder="Nome completo do pai" />
-      </div>
-      <div class="mb-3">
-        <label class="form-label">Telefone</label>
-        <input class="form-control" v-model="ui.formResp.telefonePai" placeholder="(00) 00000-0000" type="tel" />
-      </div>
-      <div class="mb-3">
-        <label class="form-label">E-mail (opcional)</label>
-        <input class="form-control" v-model="ui.formResp.emailPai" placeholder="email@exemplo.com" type="email" />
-      </div>
-
-      <hr class="my-3" />
-
-      <div class="mb-2" style="font-family:'DM Serif Display',serif;font-size:.95rem;color:var(--chess-dark-brown)">Mãe</div>
-      <div class="mb-3">
-        <label class="form-label">Nome</label>
-        <input class="form-control" v-model="ui.formResp.nomeMae" placeholder="Nome completo da mãe" />
-      </div>
-      <div class="mb-3">
-        <label class="form-label">Telefone</label>
-        <input class="form-control" v-model="ui.formResp.telefoneMae" placeholder="(00) 00000-0000" type="tel" />
-      </div>
-      <div class="mb-3">
-        <label class="form-label">E-mail (opcional)</label>
-        <input class="form-control" v-model="ui.formResp.emailMae" placeholder="email@exemplo.com" type="email" />
-      </div>
-
-      <div class="mb-3">
-        <label class="form-label">Observações</label>
-        <textarea class="form-control" v-model="ui.formResp.observacoes" rows="2" placeholder="Ex: retirar só com a mãe..."></textarea>
-      </div>
-      <div class="mb-4">
-        <div class="form-check form-switch">
-          <input class="form-check-input" type="checkbox" v-model="ui.formResp.ativo" id="respAtivo" />
+        <div class="mb-3">
+          <label class="form-label">Nome</label>
+          <input v-model="ui.formResp.nome" class="form-control" placeholder="Nome completo" />
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Parentesco</label>
+          <select v-model="ui.formResp.parentesco" class="form-select">
+            <option value="pai">Pai</option>
+            <option value="mae">Mãe</option>
+            <option value="responsavel">Responsável</option>
+            <option value="avo">Avô/Avó</option>
+            <option value="outro">Outro</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Telefone de WhatsApp</label>
+          <input :value="ui.formResp.telefone" class="form-control" placeholder="63999999999" type="tel" inputmode="numeric" @input="normalizarTelefone" />
+          <div class="form-text">Digite apenas números com DDD. O código do Brasil será acrescentado ao abrir o WhatsApp.</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">E-mail (opcional)</label>
+          <input v-model="ui.formResp.email" class="form-control" placeholder="email@exemplo.com" type="email" />
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Observações</label>
+          <textarea v-model="ui.formResp.observacoes" class="form-control" rows="2"></textarea>
+        </div>
+        <div class="mb-3 form-check form-switch">
+          <input id="respAtivo" v-model="ui.formResp.ativo" class="form-check-input" type="checkbox" />
           <label class="form-check-label" for="respAtivo">Ativo</label>
         </div>
-      </div>
       </div>
       <div class="modal-footer">
         <div class="d-flex gap-2">

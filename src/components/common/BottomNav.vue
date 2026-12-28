@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { useUiStore } from '../../stores/ui';
 import { useAulasStore } from '../../stores/aulas';
-import { useCatalogStore } from '../../stores/catalog';
 
 const ui = useUiStore();
 const aulasStore = useAulasStore();
-const catalog = useCatalogStore();
 </script>
 
 <template>
@@ -23,26 +21,11 @@ const catalog = useCatalogStore();
       </div>
       Pendências
     </button>
-    <button class="nav-btn" :class="{active: ui.view === 'responsaveis'}" @click="ui.view = 'responsaveis'">
-      <i class="bi bi-person-badge"></i> Resp.
-    </button>
-    <button class="nav-btn" :class="{active: ui.view === 'professores'}" @click="ui.view = 'professores'">
-      <i class="bi bi-person-badge"></i> Profs
-    </button>
-    <button class="nav-btn" :class="{active: ui.view === 'alunos'}" @click="ui.view = 'alunos'">
-      <i class="bi bi-people"></i> Alunos
-    </button>
-    <button class="nav-btn" :class="{active: ui.view === 'nucleos'}" @click="ui.view = 'nucleos'">
-      <i class="bi bi-geo-alt"></i> Núcleos
+    <button class="nav-btn" :class="{active: ui.view === 'cadastros'}" @click="ui.view = 'cadastros'">
+      <i class="bi bi-card-list"></i> Cadastros
     </button>
     <button class="nav-btn" :class="{active: ui.view === 'financeiro'}" @click="ui.view = 'financeiro'">
       <i class="bi bi-cash-coin"></i> Financeiro
-    </button>
-    <button v-if="catalog.nucleos.some(n => n.formaCobranca === 'mensalidade')" class="nav-btn" :class="{active: ui.view === 'mensalidades'}" @click="ui.view = 'mensalidades'">
-      <i class="bi bi-calendar-check"></i> Mensalidades
-    </button>
-    <button v-if="catalog.nucleos.some(n => n.formaCobranca === 'mensalidade')" class="nav-btn" :class="{active: ui.view === 'turmas'}" @click="ui.view = 'turmas'">
-      <i class="bi bi-calendar-week"></i> Turmas
     </button>
   </nav>
 </template>
